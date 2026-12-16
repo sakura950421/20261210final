@@ -98,3 +98,18 @@
 .friendBookPages{overflow:visible}
 @media(max-width:700px){.friendBookPages .turningLeaf.naturalLeaf{inset:0 0 0 50%}}
 @media(prefers-reduced-motion:reduce){#opening .book .cover{transition-duration:.01s;transition-delay:0s}.turningLeaf.naturalLeaf{animation-duration:.01s}}
+
+/* 魔法書轉場：書脊發光、金色光環與星塵擴散，不翻動整頁。 */
+.openingFlash.magicOpening{opacity:1;background:transparent;overflow:hidden;isolation:isolate}
+.magicOpening>div,.magicStar{position:absolute;pointer-events:none}
+.magicAura,.magicRing,.magicCore,.magicStar{left:var(--origin-x);top:var(--origin-y)}
+.magicAura{width:100vmax;height:100vmax;border-radius:50%;background:radial-gradient(circle,#fff 0%,#fff8c9 9%,#ffe7a966 25%,#fff5c900 62%);animation:magicBloom 620ms ease-in both}
+.magicCore{width:100px;height:100px;border-radius:50%;background:#fff;box-shadow:0 0 35px 20px #fff8cf,0 0 90px 40px #ffe9a9;animation:magicBloom 620ms ease-in both}
+.magicRing{width:240px;height:240px;border:2px solid #fff5bf;border-radius:50%;box-shadow:0 0 20px #ffdf91,inset 0 0 16px #fff5bf;animation:magicCircle 600ms ease-out both}
+.magicRing.second{animation-delay:90ms;width:180px;height:180px}
+.magicStar{width:10px;height:10px;background:#fff9d5;clip-path:polygon(50% 0,61% 39%,100% 50%,61% 61%,50% 100%,39% 61%,0 50%,39% 39%);filter:drop-shadow(0 0 5px #fff);animation:magicSpark 510ms ease-out var(--delay) both}
+.magicVeil{inset:0;background:#fff;opacity:0;z-index:5}
+@keyframes magicBloom{0%{transform:translate(-50%,-50%) scale(.035);opacity:0}22%{opacity:1}100%{transform:translate(-50%,-50%) scale(2.8);opacity:1}}
+@keyframes magicCircle{0%{transform:translate(-50%,-50%) scale(.1);opacity:0}25%{opacity:1}100%{transform:translate(-50%,-50%) scale(3);opacity:0}}
+@keyframes magicSpark{0%{transform:translate(-50%,-50%) scale(.1);opacity:0}25%{opacity:1}85%{opacity:1}100%{transform:translate(var(--dx),var(--dy)) rotate(90deg) scale(.45);opacity:0}}
+@media(prefers-reduced-motion:reduce){.magicAura,.magicCore,.magicRing,.magicStar{animation:none;display:none}}

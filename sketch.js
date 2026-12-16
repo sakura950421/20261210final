@@ -3123,13 +3123,28 @@ function enterAfterAdmission(continuing = false) {
   setTimeout(() => sound(659, 0.2), 100);
   setTimeout(() => sound(784, 0.2), 200);
 
-  // 使用獨立的全螢幕白光，不受島嶼轉場每幀更新干擾。
+  // 魔法光從書脊向外擴散，先出現金色光環與星塵，再覆蓋畫面。
   const light = document.createElement("div");
-  light.className = "openingFlash";
+  light.className = "openingFlash magicOpening";
   light.setAttribute("aria-hidden", "true");
+  const rect = $("book").getBoundingClientRect();
+  light.style.setProperty("--origin-x", `${rect.left + rect.width / 2}px`);
+  light.style.setProperty("--origin-y", `${rect.top + rect.height / 2}px`);
+  light.innerHTML = '<div class="magicAura"></div><div class="magicRing"></div><div class="magicRing second"></div><div class="magicCore"></div><div class="magicVeil"></div>';
+  // 星塵從書本中心向四周飛散，每顆星有不同方向與距離。
+  for (let i = 0; i < 32; i++) {
+    const star = document.createElement("i");
+    star.className = "magicStar";
+    const angle = i * Math.PI * 2 / 32;
+    const distance = 90 + (i % 7) * 42;
+    star.style.setProperty("--dx", `${Math.cos(angle) * distance}px`);
+    star.style.setProperty("--dy", `${Math.sin(angle) * distance}px`);
+    star.style.setProperty("--delay", `${(i % 5) * 24}ms`);
+    light.append(star);
+  }
   document.body.append(light);
-  const fadeIn = light.animate([{opacity:0},{opacity:1}], {duration:320, easing:"ease-in", fill:"forwards"});
-
+  // 等待光芒擴散至全畫面，再切換至島嶼。
+  const fadeIn = light.querySelector(".magicVeil").animate([{opacity:0,offset:0},{opacity:0,offset:.52},{opacity:1,offset:1}], {duration:620,easing:"linear",fill:"forwards"});
   fadeIn.finished.then(() => {
     $("opening").style.display = "none";
 
@@ -3148,7 +3163,7 @@ function enterAfterAdmission(continuing = false) {
     // 白光完全覆蓋時切換場景；獨立淡出避免重複閃爍。
     if(transition){ transition.elapsed=0.35; transition.opening=true; }
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
-      const fadeOut=light.animate([{opacity:1},{opacity:0}],{duration:480,easing:"ease-out",fill:"forwards"});
+      const fadeOut=light.animate([{opacity:1},{opacity:0}],{duration:380,easing:"ease-out",fill:"forwards"});
       fadeOut.finished.then(()=>light.remove());
     }));
 
