@@ -321,6 +321,13 @@ document.body.innerHTML = `
   <button id="resetCamera">重置視角</button>
   <button id="saveBtn">儲存進度</button>
   <button id="helpBtn">操作說明</button>
+  <!-- 遊戲內聲音設定：與開場共用同一組音量。 -->
+  <details id="gameSoundSettings"><summary>⚙ 聲音設定</summary>
+    <fieldset class="soundSettings"><legend>音量</legend>
+      <label for="gameMusicVolume">背景音樂 <output id="gameMusicValue">70%</output></label><input id="gameMusicVolume" type="range" min="0" max="100" value="70">
+      <label for="gameEffectsVolume">遊戲音效 <output id="gameEffectsValue">80%</output></label><input id="gameEffectsVolume" type="range" min="0" max="100" value="80">
+    </fieldset>
+  </details>
   </div>
 </div>
 
@@ -353,7 +360,7 @@ document.body.innerHTML = `
         <h2>旅行者的紀錄</h2>
         <p>在書上留下你的名字，開啟一段穿越時間的旅程。</p>
         <label>旅行者姓名</label>
-        <p><input id="nameInput" maxlength="20"
+        <p><input id="nameInput" maxlength="12"
                   placeholder="請寫下你的名字"></p>
 
         <label>髮型</label>
@@ -374,6 +381,7 @@ document.body.innerHTML = `
 
         <!-- 聲音設定：兩種聲音獨立開關。 -->
         <fieldset class="soundSettings"><legend>聲音設定</legend><label for="musicVolume">背景音樂 <output id="musicValue">70%</output></label><input id="musicVolume" type="range" min="0" max="100" value="70"><label for="effectsVolume">遊戲音效 <output id="effectsValue">80%</output></label><input id="effectsVolume" type="range" min="0" max="100" value="80"></fieldset>
+        <p id="joinNotice" role="alert" aria-live="polite" style="color:#a34343;min-height:1.2em;font-size:13px"></p>
         <button id="startBtn">確認，開啟旅程</button>
         <button id="continueBtn" style="display:none">繼續上次旅程</button>
       </div>
@@ -508,15 +516,23 @@ let soundSettings = {music:70,effects:80};
 // 讀取舊版開關或新版音量，限制於 0 至 100。
 const volumeValue = (v, fallback) => typeof v === "boolean" ? (v ? fallback : 0) : typeof v === "number" && Number.isFinite(v) ? Math.max(0,Math.min(100,v)) : fallback;
 try { const saved=JSON.parse(localStorage.getItem(SOUND_KEY)||"null"); if(saved) soundSettings={music:volumeValue(saved.music,70),effects:volumeValue(saved.effects,80)}; } catch(error){console.warn(error);}
-// 將兩個滑桿與百分比同步。
-function renderVolumes(){for(const [id,key] of [["music","music"],["effects","effects"]]){ $(id+"Volume").value=soundSettings[key]; $(id+"Value").textContent=soundSettings[key]+"%"; } backgroundMusic.volume=soundSettings.music/100;}
+// 同步開場及遊戲內的四個滑桿，避免兩處設定不一致。
+const volumeControls = [["music","music"],["effects","effects"],["gameMusic","music"],["gameEffects","effects"]];
+function renderVolumes(){
+  for(const [id,key] of volumeControls){ $(id+"Volume").value=soundSettings[key]; $(id+"Value").textContent=soundSettings[key]+"%"; }
+  backgroundMusic.volume=soundSettings.music/100;
+}
 renderVolumes();
-// 音量為零時靜音；其餘音量保持完整循環播放。
+// 音量為零時暫停，恢復音量時繼續播放。
 function applyMusic(){backgroundMusic.volume=soundSettings.music/100;if(!soundSettings.music){backgroundMusic.pause();return;}if(backgroundMusic.paused)backgroundMusic.play().catch(()=>{});}
-// 即時更新兩個音量並獨立保存。
-function updateSoundSettings(){soundSettings.music=Number($("musicVolume").value);soundSettings.effects=Number($("effectsVolume").value);renderVolumes();try{localStorage.setItem(SOUND_KEY,JSON.stringify(soundSettings));}catch(error){console.warn(error);}applyMusic();}
-$("musicVolume").addEventListener("input",updateSoundSettings);
-$("effectsVolume").addEventListener("input",updateSoundSettings);
+// 任一滑桿變動時即時更新、同步顯示及儲存。
+for(const [id,key] of volumeControls){
+  $(id+"Volume").addEventListener("input",event=>{
+    soundSettings[key]=Number(event.target.value); renderVolumes();
+    try{localStorage.setItem(SOUND_KEY,JSON.stringify(soundSettings));}catch(error){console.warn(error);}
+    applyMusic();
+  });
+}
 // 步驟五：首次操作後播放，不因換島而重新播放。
 document.addEventListener("click",applyMusic);
 document.addEventListener("keydown",applyMusic);
@@ -3083,6 +3099,10 @@ $("openBook").onclick = () => {
 
 // 播放魔法書動畫並進入遊戲。
 function travelOpening(continuing = false) {
+  // 先確認伺服器接受原暱稱，再播放原有開場動畫。
+  requestAdmission(continuing);
+}
+function enterAfterAdmission(continuing = false) {
   if ($("book").classList.contains("travel")) return;
   $("startBtn").disabled = true;
   $("continueBtn").disabled = true;
@@ -4041,8 +4061,52 @@ function normalizePeer(r) {
 function normalizedName(v){return String(v??'').trim().normalize('NFKC').toLowerCase();} // 統一名稱格式。
 function isSelf(r){return r.me||r.id===String(MP?.me);} // 依老師模組辨識自己。
 function nameTaken(name){return remoteRows.some(r=>!isSelf(r)&&normalizedName(r.name)===normalizedName(name));} // 檢查已知名稱。
-const previousStart=$('startBtn').onclick; // 保留原本開始流程。
-$('startBtn').onclick=()=>{const name=$('nameInput').value.trim();if([...name].length>12){toast('暱稱最多12個字');return;}if(nameTaken(name)){toast('暱稱已被使用');return;}previousStart();}; // 保留原本開書動畫。
+// 加入前等待老師模組的玩家名單，不能在尚未連線時用空名單判斷。
+let admission = null;
+let rejectedName = false;
+function admissionNotice(text){$('joinNotice').textContent=text;}
+function unlockAdmission(){ $('startBtn').disabled=false; $('continueBtn').disabled=false; }
+function rejectAdmission(text,duplicate=false){
+  if(!admission)return;
+  clearTimeout(admission.timer); admission=null; rejectedName=duplicate;
+  admissionNotice(text); unlockAdmission();
+  // 若原版模組提供離線方法，釋放暫時加入的名稱；不修改模組。
+  if(typeof MP?.disconnect==='function'){try{MP.disconnect();}catch(error){console.warn(error);}}
+  if(duplicate){$('nameInput').value='';$('nameInput').focus();}
+}
+function requestAdmission(continuing){
+  if(admission||started)return;
+  const name=String(profile.name??'').trim();
+  if(!name||[...name].length>12){admissionNotice('暱稱必須為 1 至 12 個字。');return;}
+  if(!MP){admissionNotice('多人模組未載入，請重新整理後再試。');return;}
+  if(nameTaken(name)){admissionNotice('此暱稱已被使用，請更換名稱。');rejectedName=true;return;}
+  $('startBtn').disabled=true; $('continueBtn').disabled=true;
+  admissionNotice('正在確認暱稱及多人連線…');
+  remoteRows=[];
+  admission={name,continuing,timer:setTimeout(()=>rejectAdmission('無法確認暱稱，請重新整理或稍後重試。'),12000)};
+  const look=(profile.hair==='long'?1:0)+(profile.bottom==='skirt'?2:0);
+  try{MP.connect(SERVER_URL,{name,look,room:ROOM});}catch(error){rejectAdmission('連線失敗，請稍後重試。');console.warn(error);}
+}
+function checkAdmission(){
+  if(!admission)return;
+  const self=remoteRows.find(isSelf);
+  if(!self)return;
+  // 伺服器若自動加上數字改名，也不允許進入地圖。
+  if(normalizedName(self.name)!==normalizedName(admission.name)||nameTaken(admission.name)){
+    rejectAdmission('此暱稱已被使用，請更換名稱。',true);return;
+  }
+  if(!MP.joined)return;
+  const continuing=admission.continuing;clearTimeout(admission.timer);admission=null;connectRequested=true;rejectedName=false;
+  admissionNotice('');enterAfterAdmission(continuing);
+}
+// 繼續存檔遇到名稱衝突時，允許改名而不清除原有進度。
+const previousContinue=$('continueBtn').onclick;
+$('continueBtn').onclick=()=>{
+  if(!rejectedName){previousContinue();return;}
+  const name=$('nameInput').value.trim();
+  if(!name||[...name].length>12){admissionNotice('請輸入新的暱稱，再按繼續上次旅程。');return;}
+  if(loadGame()){profile.name=name;travelOpening(true);}else admissionNotice('無法讀取存檔。');
+};
 // 步驟五：每幀更新遠端角色，依島嶼資料決定是否顯示。
 function updateRemotePlayers(dt,t){
   const visible=new Set();
@@ -4079,7 +4143,8 @@ if(MP){
     remoteRows=rows.filter(r=>r&&r.id!==undefined).map(normalizePeer); // 使用老師的 id、me、look、r 欄位。
     const ids=new Set(remoteRows.map(r=>r.id)); // 建立在線名單。
     for(const id of peerStates.keys())if(!ids.has(id))peerStates.delete(id); // 清除離線資料。
-    $('netRoster').textContent='房間玩家：'+remoteRows.map(r=>r.name+(isSelf(r)?'（你）':'')).join('、'); // 顯示名單。
+    $('netRoster').textContent='房間玩家：'+remoteRows.map(r=>r.name+(isSelf(r)?'（你）':'')).join('、');
+    checkAdmission(); // 顯示名單。
   });
   MP.on('chat',addNetworkChat); // 老師範例使用 chat 事件接收文字。
   MP.onMessage('cat_time_island_state_v1',(data,from)=>{ // 使用老師範例的自訂事件介面。
@@ -4091,6 +4156,7 @@ if(MP){
   });
   let lastExtra=0; // 限制額外訊息頻率。
   setInterval(()=>{ // 每0.1秒同步位置。
+    if(admission)checkAdmission(); // 等待名單與加入狀態。
     if(!started||!player)return; // 等待遊戲開始。
     if(!connectRequested){ // 首次進入時才加入房間。
       connectRequested=true; // 避免重複連線。

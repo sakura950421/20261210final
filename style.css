@@ -67,3 +67,9 @@
 #opening .book .cover { transform-origin: left center; backface-visibility: visible; transition: transform .72s cubic-bezier(.35,.05,.25,1), opacity .16s linear .62s; }
 #opening .book .cover.open { transform: rotateY(-175deg); opacity: 0; pointer-events: none; }
 #opening .book .cover.open > * { backface-visibility: hidden; }
+
+/* 遊戲內聲音設定：沿用原本書頁色彩，預設收合。 */
+#gameSoundSettings{margin-top:5px;}
+#gameSoundSettings summary{cursor:pointer;padding:7px;border:1px solid #d8cbb5;border-radius:8px;background:#f0e9d8;text-align:center;}
+#gameSoundSettings .soundSettings{margin:5px 0 0;padding:6px;}
+#infoBody{max-height:calc(100dvh - 85px);overflow-y:auto;}
