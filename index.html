@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <!-- 步驟一：設定編碼、畫面尺寸及網站標題 -->
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>貓咪時光島</title>
+  <!-- 步驟二：載入 p5.js，負責二維標籤與動畫 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.9.4/p5.min.js"></script>
+  <!-- 步驟三：設定 Three.js 模組來源，負責三維場景 -->
+  <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+  <!-- 步驟四：載入介面樣式 -->
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- 步驟五：載入既有多人模組所需的傳輸函式庫。 -->
+  <script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
+  <!-- 步驟六：載入遊戲主程式。 -->
+  <script type="module" src="sketch.js"></script>
+</body>
+</html>
