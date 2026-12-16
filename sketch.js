@@ -1,4 +1,4 @@
-import { MP } from "./mp.js"; // 沿用既有多人連線模組。
+const MP = globalThis.MP; // 使用老師原版遠端模組。
 import { QUESTION_BANK } from "./questions.js"; // 匯入七座島的題庫。
 import * as THREE from "three"; // 載入三維函式庫。
 import { createScene } from "./scene.js"; // 載入場景模組。
@@ -4023,45 +4023,30 @@ infoToggle.addEventListener("click", () => {
 // ==================================================
 const SERVER_URL = 'https://cfchen58.synology.me:3443'; // 保持老師指定網址。
 const ROOM = 'sakura950421-cat-time-island-v1'; // 本作品固定識別碼。
-let roomConfirmed = false; // 僅在伺服器明確確認房間時啟用無標記資料。
+const peerStates = new Map(); // 儲存本作品額外的島嶼與造型資料。
 const remoteModels = new Map(); // 遠端角色及其目標位置。
 let remoteRows = []; // 最近一次完整玩家名單。
-let joined = false; // 是否已送出加入要求。
-const net = MP.connect(SERVER_URL); // 不修改既有 mp.js。
+let connectRequested = false; // 避免重複建立連線。
 // 步驟一：建立可收合的交流面板，不改原有介面。
 const netPanel = document.createElement('details');
 netPanel.className = 'networkPanel';
-netPanel.innerHTML = '<summary>多人交流</summary><div class="networkBody"><div id="netStatus">等待連線</div><div id="netRoster"></div><div id="netChat" aria-live="polite"></div><div class="networkInput"><input id="netText" maxlength="120" placeholder="群聊"><button id="netSend">傳送</button></div><small>聊天使用共用伺服器，可能被其他作品玩家看見；角色仍依作品識別篩選。</small></div>';
+netPanel.innerHTML = '<summary>多人交流</summary><div class="networkBody"><div id="netStatus">等待連線</div><div id="netRoster"></div><div id="netChat" aria-live="polite"></div><div class="networkInput"><input id="netText" maxlength="120" placeholder="群聊"><button id="netSend">傳送</button></div><small>使用專屬房間參數；隔離效果仍須實際測試。</small></div>';
 document.body.append(netPanel);
 const netStatus = $('netStatus');
-// 步驟二：將伺服器可能使用的陣列、字典及包裝格式統一。
-function playerRows(raw, depth=0) {
-  if(depth>5 || raw==null) return [];
-  if(typeof raw==='string'){try{return playerRows(JSON.parse(raw),depth+1);}catch{return [];}}
-  if(Array.isArray(raw)) return raw.flatMap(v=>Array.isArray(v)&&v.length===2&&typeof v[1]==='object'?[{...v[1],id:v[0]}]:v&&typeof v==='object'?[v]:[]);
-  if(typeof raw!=='object') return [];
-  for(const key of ['players','data','list','items','state']) if(raw[key]!=null) return playerRows(raw[key],depth+1);
-  return Object.entries(raw).filter(([,v])=>v&&typeof v==='object').map(([id,v])=>({...v,id:v.id??id}));
-}
-// 步驟三：解析角色位置；未提供島嶼欄位時不強制判為第零島。
+// 步驟二：依照老師範例解析 players 陣列與額外狀態。
 function normalizePeer(r) {
-  const p=r.position??r.pos??r.location??r;
-  const name=String(r.nickname??r.name??r.nick??r.username??r.playerName??'旅行者');
-  const id=String(r.id??r.socketId??r.socket_id??r.sid??r.playerId??name);
-  const rawIsland=r.islandIndex??r.island??r.islandId??p.island;
-  const island=rawIsland==null?null:Number(rawIsland);
-  return {id,name,room:r.room??r.roomId??r.gameId??r.look?.room, time:Number(r.gameTime), auto:r.automaticTime, petPosition:r.petPosition, x:Number(p.x??r.x??p[0]),z:Number(p.z??r.z??p[2]??p[1]??p.y),island:Number.isInteger(island)&&island>=0&&island<7?island:null,facing:Number(r.facing??r.angle??r.rotation?.y??r.rotation??r.rot??0),character:Number(r.character??r.role??r.avatar??r.char??0),look:r.look};
+  const extra = peerStates.get(String(r.id)); // 讀取自訂島嶼資料。
+  return {id:String(r.id),name:String(r.name??'玩家'),me:r.me===true,x:r.x,z:r.z,facing:r.r??0,character:Number.isInteger(r.look)?r.look:0,island:extra?.island??0,look:extra?.look,petPosition:extra?.petPosition}; // 未收到島別時只在第一島顯示。
 }
-function normalizedName(v){return String(v??'').trim().normalize('NFKC').toLowerCase();}
-function isSelf(r){return r.id===net?.id;}
-function nameTaken(name){return remoteRows.some(r=>r.id!==net?.id&&normalizedName(r.name)===normalizedName(name));}
-// 步驟四：開始遊戲前檢查已知暱稱，伺服器仍須負責最終防重。
-const previousStart=$('startBtn').onclick;
-$('startBtn').onclick=()=>{const name=$('nameInput').value.trim();if([...name].length>12){toast('暱稱最多12個字');return;}if(nameTaken(name)){toast('暱稱已被使用，請換一個');return;}previousStart();};
+function normalizedName(v){return String(v??'').trim().normalize('NFKC').toLowerCase();} // 統一名稱格式。
+function isSelf(r){return r.me||r.id===String(MP?.me);} // 依老師模組辨識自己。
+function nameTaken(name){return remoteRows.some(r=>!isSelf(r)&&normalizedName(r.name)===normalizedName(name));} // 檢查已知名稱。
+const previousStart=$('startBtn').onclick; // 保留原本開始流程。
+$('startBtn').onclick=()=>{const name=$('nameInput').value.trim();if([...name].length>12){toast('暱稱最多12個字');return;}if(nameTaken(name)){toast('暱稱已被使用');return;}previousStart();}; // 保留原本開書動畫。
 // 步驟五：每幀更新遠端角色，依島嶼資料決定是否顯示。
 function updateRemotePlayers(dt,t){
   const visible=new Set();
-  if(started&&net?.connected&&joined){for(const r of remoteRows){
+  if(started&&MP?.joined){for(const r of remoteRows){
     if(isSelf(r)||!Number.isFinite(r.x)||!Number.isFinite(r.z)||r.island!==currentIsland)continue;
     // 老師若只廣播 x、z，採目前島嶼的局部座標顯示；不宣稱已同步真實島別。
     if(!insideIsland(r.x,r.z,currentIsland,0))continue;
@@ -4084,32 +4069,40 @@ function updateRemotePlayers(dt,t){
 // 步驟六：保留已驗證可用的純文字群聊。
 function chatText(v,depth=0){if(v==null||depth>5)return '';if(typeof v==='string'){if(/^[{\[]/.test(v)){try{return chatText(JSON.parse(v),depth+1)||v;}catch{}}return v;}return typeof v==='object'?chatText(v.text??v.message??v.msg??v.content??v.data,depth+1):'';}
 function addNetworkChat(d,message){const text=chatText(message??d);if(!text)return;const sender=message!==undefined&&typeof d==='string'?d:d?.nickname??d?.name??d?.nick??d?.from??d?.sender??'玩家';const line=document.createElement('div');line.textContent=String(sender)+'：'+text;$('netChat').append(line);while($('netChat').children.length>50)$('netChat').firstChild.remove();$('netChat').scrollTop=$('netChat').scrollHeight;}
-$('netSend').onclick=()=>{const text=$('netText').value.trim();if(!text)return;if(!net?.connected||!joined){toast('尚未加入伺服器，請稍後再試');return;}MP.chat(text);$('netText').value='';};
+$('netSend').onclick=()=>{const text=$('netText').value.trim();if(!text)return;if(!MP?.joined){toast('尚未加入伺服器，請稍後再試');return;}MP.chat(text);$('netText').value='';};
 for(const event of ['keydown','keyup'])$('netText').addEventListener(event,e=>{e.stopPropagation();if(event==='keydown'&&e.key==='Enter')$('netSend').click();});
-// 步驟七：訂閱伺服器事件，並每0.1秒同步玩家位置。
-if(net){
-  MP.on('connect',()=>{joined=false;roomConfirmed=false;netStatus.textContent='已連線，等待加入專屬房間';});
-  MP.on('disconnect',()=>{joined=false;roomConfirmed=false;remoteRows=[];netStatus.textContent='連線中斷，仍可單人遊玩';});
-  MP.on('connect_error',()=>{netStatus.textContent='連線失敗，仍可單人遊玩';});
-  MP.onMessage(addNetworkChat);
-  // 只接受明確標記本作品的資料；未知來源不顯示在島上。
-  MP.on('players',raw=>{
-    const envelopeRoom=raw?.room??raw?.roomId??raw?.gameId;
-    if(envelopeRoom===ROOM)roomConfirmed=true;
-    remoteRows=playerRows(raw).map(normalizePeer).filter(r=>r.room===ROOM||(roomConfirmed&&envelopeRoom===ROOM&&!r.room));
-    const valid=remoteRows.filter(r=>Number.isFinite(r.x)&&Number.isFinite(r.z)&&r.island!==null);
-    $('netRoster').textContent='本島遊戲玩家：'+remoteRows.map(r=>r.name).join('、');
-    netStatus.textContent=`${roomConfirmed?'專屬房間已確認':'聊天已連線／角色房間待確認'}・玩家 ${remoteRows.length}・有效座標 ${valid.length}`;
-    // 以同作品中 ID 排序第一位玩家作為日夜時間參考。
-    const leader=remoteRows.filter(r=>Number.isFinite(r.time)).sort((a,b)=>a.id.localeCompare(b.id))[0];
-    if(leader&&leader.id!==net.id&&leader.id.localeCompare(net.id)<0){gameTime=((leader.time%1440)+1440)%1440;if(typeof leader.auto==='boolean')automaticTime=leader.auto;}
+// 步驟七：完全依照老師範例註冊事件，再呼叫 connect。
+if(MP){
+  MP.on('status',(state,text)=>{netStatus.textContent=text||state;if(state!=='online'){remoteRows=[];peerStates.clear();}}); // 更新連線狀態。
+  MP.on('players',rows=>{ // 接收老師模組提供的玩家陣列。
+    if(!Array.isArray(rows))return; // 不接受錯誤格式。
+    remoteRows=rows.filter(r=>r&&r.id!==undefined).map(normalizePeer); // 使用老師的 id、me、look、r 欄位。
+    const ids=new Set(remoteRows.map(r=>r.id)); // 建立在線名單。
+    for(const id of peerStates.keys())if(!ids.has(id))peerStates.delete(id); // 清除離線資料。
+    $('netRoster').textContent='房間玩家：'+remoteRows.map(r=>r.name+(isSelf(r)?'（你）':'')).join('、'); // 顯示名單。
   });
-  MP.on('room_joined',reply=>{if((reply?.room??reply?.roomId)===ROOM)roomConfirmed=true;});
-  setInterval(()=>{
-    if(!started||!player||!net.connected)return;
-    if(!joined){const name=[...profile.name.trim()].slice(0,12).join('');if(nameTaken(name)){netStatus.textContent='暱稱重複，請重新開始或更換名稱';return;}const character=(profile.hair==='long'?1:0)+(profile.bottom==='skirt'?2:0);joined=true;MP.send('join',{name,nickname:name,nick:name,character,role:character,avatar:character,char:character,room:ROOM,roomId:ROOM,gameId:ROOM},reply=>{if((reply?.room??reply?.roomId)===ROOM&&reply?.ok!==false)roomConfirmed=true;if(reply===false||reply?.ok===false){joined=false;netStatus.textContent='加入遭拒：'+(reply?.message??'請檢查暱稱');}});}
-    const x=player.position.x,z=player.position.z,facing=Math.atan2(Math.sin(player.rotation.y),Math.cos(player.rotation.y));
-    MP.move({x,z,facing,angle:facing,rot:facing,room:ROOM,roomId:ROOM,gameId:ROOM,island:currentIsland,islandIndex:currentIsland,look:{...profile,room:ROOM},gameTime,automaticTime,petPosition:pet?{x:pet.position.x,z:pet.position.z}:null});
-    // 老師的排行榜原設計為六題，本作七島不冒充相同完成條件。
+  MP.on('chat',addNetworkChat); // 老師範例使用 chat 事件接收文字。
+  MP.onMessage('cat_time_island_state_v1',(data,from)=>{ // 使用老師範例的自訂事件介面。
+    if(!data||data.room!==ROOM||from===undefined||String(from)===String(MP.me)||!Number.isInteger(data.island)||data.island<0||data.island>6)return; // 驗證島嶼資料。
+    const look=data.look||{}; // 讀取角色外觀。
+    peerStates.set(String(from),{island:data.island,look:{hair:typeof look.hair==='string'?look.hair:'short',bottom:look.bottom==='skirt'?'skirt':'shorts',clothes:Number.isInteger(look.clothes)?look.clothes:0x91b9d1,bag:look.bag??null,pet:look.pet??null},petPosition:data.petPosition}); // 保存額外狀態。
+    const row=remoteRows.find(r=>r.id===String(from)); // 找到對應角色。
+    if(row){Object.assign(row,peerStates.get(String(from)));} // 即時更新島嶼與造型。
+  });
+  let lastExtra=0; // 限制額外訊息頻率。
+  setInterval(()=>{ // 每0.1秒同步位置。
+    if(!started||!player)return; // 等待遊戲開始。
+    if(!connectRequested){ // 首次進入時才加入房間。
+      connectRequested=true; // 避免重複連線。
+      const name=[...profile.name.trim()].slice(0,12).join('')||'小旅人'; // 設定暱稱。
+      const look=(profile.hair==='long'?1:0)+(profile.bottom==='skirt'?2:0); // 設定數字角色編號。
+      MP.connect(SERVER_URL,{name,look,room:ROOM}); // 使用老師原版的三個加入欄位。
+    }
+    if(!MP.joined)return; // 等待模組確認加入。
+    MP.move(player.position.x,player.position.z,player.rotation.y); // 使用老師範例的三個位置參數，而非物件。
+    if(Date.now()-lastExtra>=1000){ // 每秒傳送一次額外狀態。
+      lastExtra=Date.now(); // 更新傳送時間。
+      MP.send('cat_time_island_state_v1',{room:ROOM,island:currentIsland,look:{hair:profile.hair,bottom:profile.bottom,clothes:profile.clothes,bag:profile.bag,pet:profile.pet},petPosition:pet?{x:pet.position.x,z:pet.position.z}:null}); // 傳送本作品的島別及外觀。
+    }
   },100);
-}else netStatus.textContent='多人函式庫未載入，仍可單人遊玩';
+}else netStatus.textContent='老師的 mp.js 未載入，仍可單人遊玩'; // 顯示載入失敗提示。
