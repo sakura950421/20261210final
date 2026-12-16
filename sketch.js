@@ -2414,6 +2414,8 @@ function clickWorld(x, y) {
 
   const island = islands[currentIsland];
 
+  // 優先檢查點擊其他玩家。
+  for(const [id,peer] of remoteModels){if(raycaster.intersectObject(peer.model,true).length){showSocialProfile(id);return;}}
   // 點擊貓咪
   for (const cat of island.cats) {
     if (raycaster.intersectObject(cat.g, true).length) {
@@ -2627,6 +2629,8 @@ function updateNearby() {
     () => openQuiz(currentIsland), 2.2
   );
 
+  // 靠近玩家時可按 E 開啟私聊。
+  for(const [id,peer] of remoteModels){if(socialPeer(id))add(distLocal(player,peer.model.position.x,peer.model.position.z),"💬 按 E 與 "+peer.name+" 聊天",()=>openSocialChat(id),3);}
   candidates.sort((a, b) => a.distance - b.distance);
 
   nearAction = candidates[0] || null;
@@ -3801,8 +3805,8 @@ function drawLabels(p) {
   const island = islands[currentIsland];
 
   // 顯示同島遠端角色名稱。
-  for (const peer of remoteModels.values()) {
-    if (peer.model.parent === island.group) label(p, localToWorld(island, peer.model.position.x, 2.35, peer.model.position.z), peer.name, "#376e9b");
+  for (const [id,peer] of remoteModels) {
+    if (peer.model.parent === island.group) {label(p, localToWorld(island, peer.model.position.x, 2.35, peer.model.position.z), peer.name, "#376e9b"); if((typingPeers.get(id)||0)>Date.now())label(p,localToWorld(island,peer.model.position.x,3.05,peer.model.position.z),"⋯","#376e9b");}
   }
 
   // 中距離只顯示重要地點
@@ -4150,7 +4154,7 @@ if(MP){
   MP.onMessage('cat_time_island_state_v1',(data,from)=>{ // 使用老師範例的自訂事件介面。
     if(!data||data.room!==ROOM||from===undefined||String(from)===String(MP.me)||!Number.isInteger(data.island)||data.island<0||data.island>6)return; // 驗證島嶼資料。
     const look=data.look||{}; // 讀取角色外觀。
-    peerStates.set(String(from),{island:data.island,look:{hair:typeof look.hair==='string'?look.hair:'short',bottom:look.bottom==='skirt'?'skirt':'shorts',clothes:Number.isInteger(look.clothes)?look.clothes:0x91b9d1,bag:look.bag??null,pet:look.pet??null},petPosition:data.petPosition}); // 保存額外狀態。
+    peerStates.set(String(from),{island:data.island,look:{hair:typeof look.hair==='string'?look.hair:'short',bottom:look.bottom==='skirt'?'skirt':'shorts',clothes:Number.isInteger(look.clothes)?look.clothes:0x91b9d1,bag:look.bag??null,pet:look.pet??null},petPosition:data.petPosition,progress:data.progress}); // 保存額外狀態。
     const row=remoteRows.find(r=>r.id===String(from)); // 找到對應角色。
     if(row){Object.assign(row,peerStates.get(String(from)));} // 即時更新島嶼與造型。
   });
@@ -4168,7 +4172,49 @@ if(MP){
     MP.move(player.position.x,player.position.z,player.rotation.y); // 使用老師範例的三個位置參數，而非物件。
     if(Date.now()-lastExtra>=1000){ // 每秒傳送一次額外狀態。
       lastExtra=Date.now(); // 更新傳送時間。
-      MP.send('cat_time_island_state_v1',{room:ROOM,island:currentIsland,look:{hair:profile.hair,bottom:profile.bottom,clothes:profile.clothes,bag:profile.bag,pet:profile.pet},petPosition:pet?{x:pet.position.x,z:pet.position.z}:null}); // 傳送本作品的島別及外觀。
+      MP.send('cat_time_island_state_v1',{room:ROOM,island:currentIsland,look:{hair:profile.hair,bottom:profile.bottom,clothes:profile.clothes,bag:profile.bag,pet:profile.pet},petPosition:pet?{x:pet.position.x,z:pet.position.z}:null,progress:{cats:captured.size,questions:earnedQuestions.size,notes:discovered.size,islands:visited.size}}); // 傳送本作品的島別及外觀。
     }
   },100);
 }else netStatus.textContent='老師的 mp.js 未載入，仍可單人遊玩'; // 顯示載入失敗提示。
+
+// ==================================================
+// 38. 玩家社交：使用老師原版 MP 自訂訊息，不修改伺服器。
+// ==================================================
+const typingPeers=new Map(); // 保存輸入提示的到期時間。
+const friends=new Set(); // 本次連線的好友 ID，避免暱稱冒用。
+const invites=new Set(); // 收到的好友邀請。
+const conversations=new Map(); // 各玩家的私聊紀錄。
+let socialTarget=null, typingSent=0, typingTimer; // 聊天對象及節流計時。
+const social=document.createElement('section'); // 建立獨立社交面板。
+social.id='socialPanel'; social.hidden=true;
+social.innerHTML='<header><strong id="socialTitle">玩家交流</strong><button id="socialClose">×</button></header><div id="socialContent"></div>';
+document.body.append(social);
+const socialButton=document.createElement('button'); socialButton.textContent='好友／邀請'; $('netRoster').after(socialButton); socialButton.onclick=showFriends;
+const plus=document.createElement('button'); plus.textContent='＋'; plus.title='分享歷史題目'; $('netText').before(plus); plus.onclick=()=>showTopicPicker(null);
+// 讓遊戲內音量控制獨立於可收合資訊欄。
+const soundPanel=$('gameSoundSettings'); document.body.append(soundPanel); soundPanel.classList.add('inGameSound'); soundPanel.hidden=true; setInterval(()=>{soundPanel.hidden=!started;},250);
+function socialPeer(id){return remoteRows.find(r=>r.id===String(id)&&!isSelf(r)&&peerStates.has(r.id));} // 僅接受本作品已識別的玩家。
+function socialSend(kind,to,payload={}){if(!MP?.joined){toast('尚未加入多人連線');return false;}try{MP.send('cat_time_social_v1',{room:ROOM,kind,to:to==null?null:String(to),...payload});return true;}catch(e){console.warn(e);toast('訊息傳送失敗');return false;}}
+function socialOpen(title){social.hidden=false; $('socialTitle').textContent=title; $('socialContent').replaceChildren(); return $('socialContent');}
+function socialBtn(parent,text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=fn;parent.append(b);return b;}
+function socialLine(parent,text){const d=document.createElement('div');d.textContent=text;parent.append(d);return d;}
+function stopTyping(){clearTimeout(typingTimer);if(socialTarget)socialSend('typing',socialTarget,{active:false});typingSent=0;}
+$('socialClose').onclick=()=>{stopTyping();socialTarget=null;social.hidden=true;};
+function showFriends(){stopTyping();socialTarget=null;const c=socialOpen('好友與邀請');for(const id of invites){const r=socialPeer(id);if(!r)continue;socialLine(c,r.name+' 想加你為好友');socialBtn(c,'接受',()=>{if(socialSend('accept',id)){friends.add(id);invites.delete(id);showFriends();}});socialBtn(c,'拒絕',()=>{socialSend('decline',id);invites.delete(id);showFriends();});}for(const r of remoteRows){if(!socialPeer(r.id))continue;socialBtn(c,r.name+(friends.has(r.id)?' ・好友':''),()=>showSocialProfile(r.id));}if(!c.children.length)socialLine(c,'目前沒有已識別的其他玩家。');}
+function showSocialProfile(id){const r=socialPeer(id);if(!r){toast('尚未收到此玩家的作品資料');return;}stopTyping();socialTarget=null;const c=socialOpen(r.name+' 的旅行紀錄');const v=peerStates.get(id)?.progress;socialLine(c,'所在時代：'+eras[r.island].name);for(const [label,key,max] of [['貓咪','cats',21],['答對題目','questions',140],['歷史圖鑑','notes',49],['探索島嶼','islands',7]])socialLine(c,label+'：'+(Number.isInteger(v?.[key])&&v[key]>=0&&v[key]<=max?v[key]+'／'+max:'尚未同步'));socialBtn(c,friends.has(id)?'已是好友':'加好友',()=>{if(!friends.has(id)&&socialSend('invite',id))toast('已送出好友邀請');});socialBtn(c,'私人聊天',()=>openSocialChat(id));}
+function appendPrivate(id,text){const arr=conversations.get(id)||[];arr.push(text);if(arr.length>100)arr.shift();conversations.set(id,arr);if(socialTarget===id&&!social.hidden&&$('privateLog')){socialLine($('privateLog'),text);$('privateLog').scrollTop=$('privateLog').scrollHeight;}}
+function openSocialChat(id){const r=socialPeer(id);if(!r){toast('尚未收到此玩家的作品資料');return;}stopTyping();socialTarget=id;const c=socialOpen('與 '+r.name+' 聊天');const log=document.createElement('div');log.id='privateLog';c.append(log);for(const text of conversations.get(id)||[])socialLine(log,text);const input=document.createElement('input');input.maxLength=120;input.placeholder='輸入私人訊息';c.append(input);const send=()=>{const text=input.value.trim();if(text&&socialSend('private',id,{text})){appendPrivate(id,'你：'+text);input.value='';stopTyping();}};socialBtn(c,'傳送',send);socialBtn(c,'＋ 分享題目',()=>showTopicPicker(id));input.addEventListener('input',()=>{if(Date.now()-typingSent>800){socialSend('typing',id,{active:true});typingSent=Date.now();}clearTimeout(typingTimer);typingTimer=setTimeout(stopTyping,1600);});input.addEventListener('blur',stopTyping);input.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter'&&!e.isComposing)send();});input.addEventListener('keyup',e=>e.stopPropagation());input.focus();keys.clear();}
+function topicText(q){return q.question+'\n'+q.options.map((v,i)=>String.fromCharCode(65+i)+'. '+v).join('　');}
+function showTopicPicker(id){stopTyping();socialTarget=null;const c=socialOpen('選擇歷史題目');const select=document.createElement('select');eras.forEach((era,i)=>{const o=document.createElement('option');o.value=i;o.textContent=era.name;select.append(o);});select.value=currentIsland;c.append(select);const list=document.createElement('div');list.className='topicList';c.append(list);const render=()=>{list.replaceChildren();for(const q of QUESTION_BANK[Number(select.value)])socialBtn(list,q.question,()=>{if(socialSend('topic',id,{qid:q.id})){if(id){appendPrivate(id,'你分享：'+topicText(q));openSocialChat(id);}else{addNetworkChat('你',topicText(q));social.hidden=true;netPanel.open=true;}}});};select.onchange=render;render();}
+if(MP){ // 透過老師提供的自訂事件接收社交資料。
+ MP.onMessage('cat_time_social_v1',(d,from)=>{const id=String(from);const r=socialPeer(id);if(!r||!d||d.room!==ROOM||(d.to!==null&&String(d.to)!==String(MP.me)))return;
+  if(d.kind==='invite'&&d.to!==null){invites.add(id);toast(r.name+' 發送好友邀請');socialButton.textContent='好友／邀請（'+invites.size+'）';}
+  if(d.kind==='accept'&&d.to!==null){friends.add(id);toast(r.name+' 接受好友邀請');}
+  if(d.kind==='decline'&&d.to!==null)toast(r.name+' 拒絕好友邀請');
+  if(d.kind==='private'&&d.to!==null&&typeof d.text==='string'&&d.text.length<=120){appendPrivate(id,r.name+'：'+d.text);if(socialTarget!==id)toast(r.name+' 傳來私人訊息');}
+  if(d.kind==='typing'){if(d.active===true)typingPeers.set(id,Date.now()+3000);else typingPeers.delete(id);}
+  if(d.kind==='topic'){const q=QUESTION_BANK.flat().find(q=>q.id===d.qid);if(q){if(d.to===null)addNetworkChat(r.name,topicText(q));else{appendPrivate(id,r.name+' 分享：'+topicText(q));toast(r.name+' 分享歷史題目');}}}
+ });
+ // 群聊輸入狀態也使用自訂事件，避免污染文字聊天。
+ let groupTimer,groupLast=0;const groupInput=$('netText');groupInput.addEventListener('input',()=>{if(Date.now()-groupLast>800){socialSend('typing',null,{active:true});groupLast=Date.now();}clearTimeout(groupTimer);groupTimer=setTimeout(()=>socialSend('typing',null,{active:false}),1600);});groupInput.addEventListener('blur',()=>socialSend('typing',null,{active:false}));
+}

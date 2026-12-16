@@ -73,3 +73,6 @@
 #gameSoundSettings summary{cursor:pointer;padding:7px;border:1px solid #d8cbb5;border-radius:8px;background:#f0e9d8;text-align:center;}
 #gameSoundSettings .soundSettings{margin:5px 0 0;padding:6px;}
 #infoBody{max-height:calc(100dvh - 85px);overflow-y:auto;}
+
+/* 玩家社交及獨立音量設定 */
+#socialPanel{position:fixed;right:12px;bottom:190px;width:min(340px,90vw);max-height:65vh;overflow:auto;z-index:30;background:#fff9e9;border:1px solid #c8b995;border-radius:14px;padding:12px;color:#615647;box-shadow:0 6px 24px #0003}#socialPanel[hidden]{display:none}#socialPanel header{display:flex;justify-content:space-between;align-items:center}#socialContent{display:grid;gap:7px;white-space:pre-wrap;overflow-wrap:anywhere}#socialPanel button{padding:7px;border-radius:8px}#privateLog,.topicList{max-height:230px;overflow:auto;display:grid;gap:5px}.inGameSound{position:fixed;right:12px;top:115px;z-index:9;background:#fff9e9;border-radius:12px;padding:9px;color:#615647;width:180px}body:has(#intro:not([hidden])) .inGameSound{display:none}
