@@ -2839,7 +2839,7 @@ function updateTransition(dt) {
   transition.elapsed += dt;
   const t = transition.elapsed;
 
-  if (t < 0.35) {
+  if (t < 0.35 && !transition.opening) {
     $("flash").style.opacity = t / 0.35;
   }
 
@@ -2870,7 +2870,7 @@ function updateTransition(dt) {
     saveGame();
   }
 
-  if (t >= 0.35) {
+  if (t >= 0.35 && !transition.opening) {
     $("flash").style.opacity =
       Math.max(0, 1 - (t - 0.35) / 0.45);
   }
@@ -2893,6 +2893,9 @@ function openModal(id) {
 
   activeModal = id;
   $(id).style.display = "flex";
+  // 書本開啟時只翻動紙張，保留固定的書脊與內容。
+  if (id === "wardrobeModal") animatePaper($(id).querySelector(".book-spread"), true);
+  if (id === "recordModal" || id === "timelineModal") animatePaper($(id).querySelector(".panel"), true);
 
   keys.clear();
   target = null;
@@ -3120,13 +3123,14 @@ function enterAfterAdmission(continuing = false) {
   setTimeout(() => sound(659, 0.2), 100);
   setTimeout(() => sound(784, 0.2), 200);
 
-  const flash = $("flash");
+  // 使用獨立的全螢幕白光，不受島嶼轉場每幀更新干擾。
+  const light = document.createElement("div");
+  light.className = "openingFlash";
+  light.setAttribute("aria-hidden", "true");
+  document.body.append(light);
+  const fadeIn = light.animate([{opacity:0},{opacity:1}], {duration:320, easing:"ease-in", fill:"forwards"});
 
-  // 先翻頁，再由全畫面白光覆蓋；切換場景後才淡出。
-  flash.style.transition = "opacity .30s ease-in";
-  requestAnimationFrame(()=>{flash.style.opacity=1;});
-
-  setTimeout(() => {
+  fadeIn.finished.then(() => {
     $("opening").style.display = "none";
 
     started = true;
@@ -3140,11 +3144,13 @@ function enterAfterAdmission(continuing = false) {
     visited.add(currentIsland);
     updateHUD();
 
-    flash.style.transition = "none";
-
     beginTransition(currentIsland);
-    // 已在白光下完成切換，避免再次由黑到白閃爍。
-    if(transition) transition.elapsed=0.35;
+    // 白光完全覆蓋時切換場景；獨立淡出避免重複閃爍。
+    if(transition){ transition.elapsed=0.35; transition.opening=true; }
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      const fadeOut=light.animate([{opacity:1},{opacity:0}],{duration:480,easing:"ease-out",fill:"forwards"});
+      fadeOut.finished.then(()=>light.remove());
+    }));
 
     saveGame();
 
@@ -3153,7 +3159,7 @@ function enterAfterAdmission(continuing = false) {
         if (!activeModal) openModal("helpModal");
       }, 3400);
     }
-  }, 350);
+  });
 }
 
 $("startBtn").onclick = () => {
@@ -3390,7 +3396,7 @@ function openRecord(title, html) {
   $("recordTitle").textContent = title;
   $("recordContent").innerHTML = html;
   openModal("recordModal");
-  animatePaper($("recordContent"));
+  // 開書動畫由 openModal 統一處理，避免重複播放。
 }
 
 function showStampCard() {
@@ -4255,7 +4261,7 @@ function showSocialProfile(id){
   stopTyping();socialTarget=null;const c=socialOpen(r.name+' 的旅行紀錄書',true);openProfileId=id;
   const pages=document.createElement('div');pages.className='friendBookPages';c.append(pages);
   const left=document.createElement('div'),right=document.createElement('div');left.id='friendProfileLeft';right.id='friendProfileRight';pages.append(left,right);
-  refreshProfileBook();animatePaper(pages);requestPeerState(id);
+  refreshProfileBook();animatePaper(pages,true);requestPeerState(id);
 }
 // 步驟三：離線訊息留在本機待傳佇列，收到對方確認才移除。
 function queuePacket(key,kind,payload){const d=getSocial();const mid=globalThis.crypto?.randomUUID?.()||Date.now()+':'+Math.random();d.outbox.push({key,kind,payload,mid});saveSocial();flushSocial();return mid;}
@@ -4281,4 +4287,17 @@ if(MP){MP.onMessage('cat_time_social_v1',(m,from)=>{const id=senderId(from),r=so
 $('netText').addEventListener('input',()=>{localTypingUntil=Date.now()+2500;});$('netText').addEventListener('blur',stopTyping);$('netSend').addEventListener('click',stopTyping);
 
 // 步驟四：只翻動獨立紙張，不扭曲文字、按鈕或角色模型。
-function animatePaper(container){if(!container)return;container.querySelector('.turningLeaf')?.remove();const leaf=document.createElement('span');leaf.className='turningLeaf';leaf.setAttribute('aria-hidden','true');container.append(leaf);leaf.addEventListener('animationend',()=>leaf.remove(),{once:true});setTimeout(()=>leaf.remove(),650);}
+function animatePaper(container, opening=false){
+  if(!container || matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  // 移除舊動畫，避免快速切換書籤時疊出多張紙。
+  container.querySelector(':scope > .turningLeaf')?.remove();
+  const leaf=document.createElement('span');
+  leaf.className='turningLeaf naturalLeaf'+(opening?' openingLeaf':'');
+  leaf.setAttribute('aria-hidden','true');
+  // 正反兩面各自繪製，翻到背面不會出現鏡像文字。
+  for(const side of ['front','back']){const face=document.createElement('span');face.className='leafFace '+side;leaf.append(face);}
+  container.append(leaf);
+  leaf.addEventListener('animationend',()=>leaf.remove(),{once:true});
+  setTimeout(()=>leaf.remove(),850);
+}
+
